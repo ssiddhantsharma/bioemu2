@@ -6,7 +6,7 @@ from collections import Counter
 from collections.abc import Collection, Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
 import mdtraj
 import numpy as np
@@ -17,7 +17,13 @@ from tqdm.auto import trange
 from bioemu2.biomoa.models.score_model import TrunkEmbeddings
 from bioemu2.conditioning.method import SamplingMode
 from bioemu2.data_interface import Contact, System
-from bioemu2.denoising.samplers import EDMSampler, FKCSampler, GuidedFKSampler, Sampler
+from bioemu2.denoising.samplers import (
+    EDMSampler,
+    FKCSampler,
+    GuidedFKSampler,
+    PlanSampler,
+    Sampler,
+)
 from bioemu2.denoising.steering.feats import Tracker
 from bioemu2.denoising.steering.potentials import Potential
 from bioemu2.model import InferenceModel
@@ -41,7 +47,28 @@ from bioemu2.trajectory_io import coords_angstrom_to_trajectory
 
 logger = logging.getLogger(__name__)
 
-SamplerPreset = Literal["edm", "edm_gd", "edm_fk", "edm_fkc"]
+SamplerPreset = Literal[
+    "edm",
+    "edm_gd",
+    "edm_fk",
+    "edm_fkc",
+    "plan_fast",
+    "plan_fast_reuse",
+    "plan_turbo",
+    "plan_structure_fast",
+]
+
+#: CLI preset -> key of :data:`bioemu2.denoising.plan.PRESETS`.
+#:
+#: ``official`` is deliberately absent: it is bit-identical to ``edm``, so
+#: offering both would be two names for one algorithm. It stays reachable as
+#: ``PlanSampler(preset="official")``, which is what the parity tests use.
+_PLAN_PRESETS: dict[str, str] = {
+    "plan_fast": "fast",
+    "plan_fast_reuse": "fast-reuse",
+    "plan_turbo": "turbo",
+    "plan_structure_fast": "structure-fast",
+}
 
 
 def sampler_from_preset(
@@ -61,13 +88,25 @@ def sampler_from_preset(
         sampler = GuidedFKSampler(step_scale=step_scale, resampling_interval=None)
     elif preset == "edm_fk":
         sampler = GuidedFKSampler(step_scale=step_scale)
+    elif preset in _PLAN_PRESETS:
+        sampler = PlanSampler(preset=_PLAN_PRESETS[preset], step_scale=step_scale)
     else:
         raise ValueError(
-            f"Unknown sampler preset: {preset}. Choose from: edm, edm_gd, edm_fk, edm_fkc"
+            f"Unknown sampler preset: {preset}. Choose from: {', '.join(get_args(SamplerPreset))}"
         )
     if num_steps is not None:
         if num_steps <= 0:
             raise ValueError("num_steps must be a positive integer.")
+        if isinstance(sampler, PlanSampler):
+            # A plan fixes its own schedule -- the grid, which steps churn and
+            # which reuse the denoiser output are all part of what was
+            # measured. Silently keeping the plan while reporting the
+            # requested count would misreport the run, so refuse instead.
+            raise ValueError(
+                f"num_steps cannot be set on preset {preset!r}: a plan defines its own "
+                f"schedule ({sampler.num_steps} steps). Use --sampler edm to choose a "
+                "step count, or PlanSampler(spec=...) to define a custom plan."
+            )
         sampler.num_steps = num_steps
     if potentials is not None:
         if not isinstance(sampler, GuidedFKSampler | FKCSampler):

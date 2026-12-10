@@ -138,6 +138,42 @@ Each preset name selects a preconfigured sampler. Pass a preset name with
 | `"edm_gd"` | `GuidedFKSampler` | Potential-gradient guidance, without particle resampling. |
 | `"edm_fk"` | `GuidedFKSampler` | Potential-gradient guidance with Feynman-Kac particle resampling. |
 | `"edm_fkc"` | `FKCSampler` | Feynman-Kac correction with population weighting and resampling. |
+| `"plan_fast"` | `PlanSampler` | Unsteered, on a shortened schedule: 100 denoiser calls instead of 200. |
+| `"plan_turbo"` | `PlanSampler` | Unsteered, 49 calls. Screening and exploration. |
+| `"plan_fast_reuse"` | `PlanSampler` | Unsteered, 45-63 calls, chosen adaptively from how fast the structure is still changing. |
+| `"plan_structure_fast"` | `PlanSampler` | Structure mode only: the deterministic 25-step ODE. |
+
+### Sample on a shortened schedule
+
+`"edm"` calls the denoiser once per step for 200 steps, and that dominates the
+cost of a run. The `plan_*` presets walk the same churned chain on a schedule
+that skips calls the reference ensemble was found not to need, either by
+taking fewer, better-placed steps or by reusing the denoiser's last output
+while the structure is still changing slowly.
+
+They are **approximations, and opt-in for that reason**. They were validated
+on single-chain proteins up to 214 residues against distributional
+observables -- the distributions they produce match the 200-step reference to
+within its own split-half noise. That is the claim; anything beyond it is not
+established:
+
+- **Multi-chain complexes were not part of that validation**, and neither was
+  any interface observable. Reusing a denoiser output across a step is an
+  approximation of the reverse diffusion, and there is no result showing it
+  leaves an interface unchanged. Use `"edm"` where the ensemble itself is the
+  result rather than a starting point.
+- **Ranking is not fidelity.** A schedule can order a set of structures the
+  same way the reference does while still shifting the values it orders them
+  by, so agreement in rank is not evidence that a distribution is preserved.
+- The reduction in calls for `plan_fast_reuse` is adaptive, so it cannot be
+  predicted from sequence length; `PlanSampler.mean_nfe` reports what a run
+  actually spent, averaged over its batches.
+
+`--num-steps` is refused for these presets: a plan owns its schedule, and
+honouring a step count would report a run that did not happen. The reference
+200-step schedule is available as `PlanSampler(preset="official")`, which is
+bit-identical to `EDMSampler`; the CLI does not offer it separately because
+`"edm"` already is it.
 
 To use other settings, construct the sampler class yourself and pass it to
 `EmuSession.sample()`, `EmuSession.propagate()`, `sample_with_embeddings()`, or

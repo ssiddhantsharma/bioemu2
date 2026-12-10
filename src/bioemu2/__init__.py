@@ -22,7 +22,13 @@ from bioemu2.data_interface import (
     convert_boltz,
     load_system_and_contacts,
 )
-from bioemu2.denoising.samplers import EDMSampler, FKCSampler, GuidedFKSampler, Sampler
+from bioemu2.denoising.samplers import (
+    EDMSampler,
+    FKCSampler,
+    GuidedFKSampler,
+    PlanSampler,
+    Sampler,
+)
 from bioemu2.biomoa.models.score_model import TrunkEmbeddings
 from bioemu2.denoising.steering import Potential
 from bioemu2.inference import EmuSession
@@ -56,6 +62,7 @@ __all__ = [
     "EmuSession",
     "FKCSampler",
     "GuidedFKSampler",
+    "PlanSampler",
     "Ligand",
     "MSA",
     "ModifiedResidue",
